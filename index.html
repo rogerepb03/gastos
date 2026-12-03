@@ -158,7 +158,7 @@ nav button.on{color:var(--accent);font-weight:650}
 
     <div class="card">
       <div class="entrada">
-        <input id="txt" placeholder="Ej: super lider 25 mil con la roja" autocomplete="off" enterkeyhint="done">
+        <input id="txt" placeholder="Ej: super lider 25 mil banco de chile" autocomplete="off" enterkeyhint="done">
         <button id="mic" aria-label="Dictar gasto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       </div>
       <div class="ayuda" id="ayuda">Escribe o toca el micrófono y di el gasto. Ej: “farmacia 12 lucas itaú”, “ayer bencina 35 mil”.</div>
@@ -220,7 +220,7 @@ nav button.on{color:var(--accent);font-weight:650}
 <script src="parser.js"></script>
 <script src="importar.js"></script>
 <script>
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const $ = id => document.getElementById(id);
 const clp = n => '$ ' + Math.round(n || 0).toLocaleString('es-CL');
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -455,7 +455,7 @@ $('pOk').onclick = guardar;
   };
   r.onerror = e => { if (e.error === 'not-allowed') toast('Permite el micrófono a Chrome para dictar'); else if (e.error === 'no-speech') toast('No te escuché, prueba otra vez'); };
   r.onend = () => {
-    escuchando = false; $('mic').classList.remove('escuchando'); $('txt').placeholder = 'Ej: super lider 25 mil con la roja';
+    escuchando = false; $('mic').classList.remove('escuchando'); $('txt').placeholder = 'Ej: super lider 25 mil banco de chile';
     if (final && actual && actual.monto) guardar();      // dictado con monto → se guarda solo (con Deshacer)
     else if (final) toast('No entendí el monto: escríbelo y toca Guardar');
   };

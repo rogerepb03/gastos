@@ -1,5 +1,5 @@
 // Service worker: deja la app abriendo aunque no haya internet. Los datos van a Google (no se cachean aquí).
-const CACHE = 'gastos-v2.1.0';
+const CACHE = 'gastos-v2.1.1';
 const ARCHIVOS = ['./', 'index.html', 'parser.js', 'importar.js','manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
