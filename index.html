@@ -161,6 +161,10 @@ nav button.on{color:var(--accent);font-weight:650}
       <div class="barra hidden" id="pres"><i></i></div>
       <div class="sub hidden" id="presTxt" style="margin-top:6px"></div>
     </div>
+    <div class="card hidden" id="ahorro" style="cursor:pointer">
+      <div class="kv" style="padding:0"><span>💰 Total ahorrado</span><b id="ahTot" style="font-size:20px"></b></div>
+      <div class="sub" id="ahDet" style="color:var(--muted);font-size:13px;margin-top:4px"></div>
+    </div>
 
     <div class="card">
       <div class="entrada">
@@ -195,6 +199,16 @@ nav button.on{color:var(--accent);font-weight:650}
 
   <!-- AJUSTES -->
   <div id="tAjustes" class="hidden">
+    <h2>Ingresos mensuales</h2>
+    <div class="card" style="padding:4px 12px 12px">
+      <div id="aIng"></div>
+      <button class="btn sec" id="aIngNuevo" style="margin-top:10px">+ Agregar ingreso (sueldo, arriendo…)</button>
+    </div>
+    <h2>Ahorros</h2>
+    <div class="card" style="padding:4px 12px 12px" id="aAhCard">
+      <div id="aAh"></div>
+      <button class="btn sec" id="aAhNuevo" style="margin-top:10px">+ Agregar cuenta de ahorro</button>
+    </div>
     <h2>Créditos y cuotas fijas</h2>
     <div class="card" style="padding:4px 12px 12px">
       <div id="aCred"></div>
@@ -231,7 +245,7 @@ nav button.on{color:var(--accent);font-weight:650}
 <script src="parser.js"></script>
 <script src="importar.js"></script>
 <script>
-const VERSION = '2.3';
+const VERSION = '2.4';
 const $ = id => document.getElementById(id);
 const clp = n => '$ ' + Math.round(n || 0).toLocaleString('es-CL');
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -374,14 +388,23 @@ function pintar() {
   linea('Gastos y tarjetas (' + c.g.length + ')', c.gastos);
   c.cuotas.forEach(q => linea(q.nombre + ' · ' + q.etiqueta, q.monto));
   $('totSub').textContent = (esActual ? 'Llevas gastado este mes (compras al día ' + c.hasta + '): ' : 'Compras hechas en ' + MESES[m - 1] + ': ') + clp(c.gastado);
-  const P = cfg.presupuesto || 0;
+  // balance: lo que entra (sueldos) vs lo que hay que pagar. Sin ingresos, usa el presupuesto de la Sheet.
+  const ing = (cfg.ingresos || []).reduce((s, x) => s + x.monto, 0), P = ing || cfg.presupuesto || 0;
   $('pres').classList.toggle('hidden', !P); $('presTxt').classList.toggle('hidden', !P);
   if (P) {
     const pct = c.total / P;
     $('pres').classList.toggle('pasado', pct > 1);
     $('pres').firstElementChild.style.width = Math.min(100, pct * 100) + '%';
-    $('presTxt').textContent = pct > 1 ? 'Te pasaste por ' + clp(c.total - P) : 'Quedan ' + clp(P - c.total) + ' de ' + clp(P);
+    $('presTxt').textContent = ing
+      ? (pct > 1 ? '⚠️ Te pasaste por ' + clp(c.total - P) + ' de los ingresos (' + clp(P) + ')' : 'Ingresos ' + clp(P) + ' · te sobran ' + clp(P - c.total))
+      : (pct > 1 ? 'Te pasaste por ' + clp(c.total - P) : 'Quedan ' + clp(P - c.total) + ' de ' + clp(P));
+    $('presTxt').style.color = pct > 1 ? 'var(--warn)' : ''; $('presTxt').style.fontWeight = ing ? '650' : '';
   }
+  // ahorros
+  const ah = cfg.ahorros || [];
+  $('ahorro').classList.toggle('hidden', !ah.length);
+  $('ahTot').textContent = clp(ah.reduce((s, x) => s + x.monto, 0));
+  $('ahDet').textContent = ah.map(x => x.nombre + ' ' + clp(x.monto)).join(' · ');
   // lista agrupada por día
   const L = $('lista'); L.textContent = '';
   const orden = gastosVisibles().sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.pend ? 1 : 0) - (a.pend ? 1 : 0));
@@ -402,7 +425,7 @@ function pintar() {
     L.append(fila);
   }
   if (!$('tResumen').classList.contains('hidden')) pintarResumen();
-  if (!$('tAjustes').classList.contains('hidden')) pintarCreditos();
+  if (!$('tAjustes').classList.contains('hidden')) { pintarCreditos(); pintarListas(); }
 }
 function etiquetaDia(f) {
   const h = new Date(), a = new Date(); a.setDate(h.getDate() - 1);
@@ -642,6 +665,59 @@ function abrirImportador() {
   };
 }
 
+// ---------- ingresos mensuales y ahorros (hojas Ingresos y Ahorros) ----------
+const LISTA = {
+  Ingresos: { k: 'ingresos', cont: 'aIng', vacio: 'Agrega tu sueldo y el de Gaby para saber si el mes alcanza.', titulo: 'ingreso', ej: 'Ej: Sueldo Roger', lblM: 'Monto mensual (líquido)' },
+  Ahorros: { k: 'ahorros', cont: 'aAh', vacio: 'Agrega tus cuentas de ahorro (Consorcio, Itaú, Banco de Chile…).', titulo: 'cuenta de ahorro', ej: 'Ej: Consorcio', lblM: 'Saldo actual' }
+};
+function pintarListas() {
+  for (const hoja in LISTA) {
+    const L = LISTA[hoja], C = $(L.cont), arr = cfg[L.k] || []; C.textContent = '';
+    if (!arr.length) C.append(el('div', { className: 'vacio', textContent: L.vacio }));
+    arr.forEach(x => {
+      const f = el('div', { className: 'cred' }, el('div', {}, el('span', { textContent: x.nombre }),
+        el('small', { textContent: hoja === 'Ingresos' ? (x.quien || '') : (x.fecha ? 'actualizado ' + x.fecha.slice(8, 10) + '/' + x.fecha.slice(5, 7) : '') })),
+        el('b', { textContent: clp(x.monto) }));
+      f.onclick = () => editarItem(hoja, x); C.append(f);
+    });
+    if (arr.length > 1) C.append(el('div', { className: 'kv' }, el('b', { textContent: 'Total' }), el('b', { textContent: clp(arr.reduce((s, x) => s + x.monto, 0)) })));
+  }
+}
+$('aIngNuevo').onclick = () => editarItem('Ingresos', null);
+$('aAhNuevo').onclick = () => editarItem('Ahorros', null);
+$('ahorro').onclick = () => { document.querySelector('nav button[data-t=tAjustes]').click(); $('aAhCard').scrollIntoView({ block: 'center' }); };
+function editarItem(hoja, x) {
+  const L = LISTA[hoja], velo = el('div', { className: 'velo' });
+  const n = el('input', { type: 'text', id: 'iN', maxLength: 60, value: x ? x.nombre : '', placeholder: L.ej });
+  const m = el('input', { type: 'text', id: 'iM', inputMode: 'numeric', value: x ? clp(x.monto) : '' });
+  const p = el('select', { id: 'iQ' }); llenarSelect(p, [['', '—']].concat(cfg.personas.map(z => [z, z])), x ? x.quien : quien);
+  const campo = (lbl, inp, cls) => el('div', { className: 'campo ' + (cls || '') }, el('label', { textContent: lbl, htmlFor: inp.id }), inp);
+  const ok = el('button', { className: 'btn', textContent: 'Guardar' });
+  const bo = el('button', { className: 'btn peligro', textContent: x ? 'Borrar' : 'Cancelar' });
+  velo.append(el('div', { className: 'hoja' }, el('h3', { textContent: (x ? 'Editar ' : 'Nuevo ') + L.titulo }),
+    campo(hoja === 'Ingresos' ? 'Nombre' : 'Cuenta', n, 'full'), campo(L.lblM, m, 'monto' + (hoja === 'Ahorros' ? ' full' : '')),
+    hoja === 'Ingresos' ? campo('De quién', p) : null, bo, ok));
+  document.body.append(velo);
+  const cerrar = () => velo.remove();
+  velo.onclick = e => { if (e.target === velo) cerrar(); };
+  m.addEventListener('blur', () => { const v = leerPesos(m.value); if (v) m.value = clp(v); });
+  ok.onclick = () => {
+    const nombre = n.value.trim(), monto = leerPesos(m.value);
+    if (!nombre) return toast('Falta el nombre');
+    if (!monto && m.value.trim() !== '0' && m.value.trim() !== '$ 0') return toast('Falta el monto');
+    const it = { id: x ? x.id : hoja.slice(0, 3).toLowerCase() + '-' + nuevoId().slice(0, 12), nombre, monto,
+      quien: hoja === 'Ingresos' ? p.value : undefined, fecha: hoja === 'Ahorros' ? ymd(new Date()) : undefined };
+    cfg[L.k] = (cfg[L.k] || []).filter(z => z.id !== it.id).concat([it]); LS.set('cfg', cfg);
+    encolar({ accion: 'item', hoja, item: it }); pintarListas(); cerrar(); toast('Guardado');
+  };
+  bo.onclick = () => {
+    if (!x) return cerrar();
+    if (bo.dataset.seguro !== '1') { bo.dataset.seguro = '1'; bo.textContent = '¿Seguro? Toca otra vez'; return; }
+    cfg[L.k] = cfg[L.k].filter(z => z.id !== x.id); LS.set('cfg', cfg);
+    encolar({ accion: 'borrarItem', hoja, id: x.id }); pintarListas(); cerrar(); toast('Borrado');
+  };
+}
+
 // ---------- créditos y cuotas fijas (dividendo, consumo, etc.) ----------
 // Se guardan en la hoja Creditos: desde = mes de la primera cuota pendiente, cuotas = cuántas faltan desde ese mes.
 function pintarCreditos() {
@@ -719,7 +795,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   ['tInicio', 'tResumen', 'tAjustes'].forEach(id => $(id).classList.toggle('hidden', id !== b.dataset.t));
   if (b.dataset.t === 'tResumen') pintarResumen();
-  if (b.dataset.t === 'tAjustes') { llenarSelect($('aQuien'), cfg.personas.map(p => [p, p]), quien); pintarCreditos(); }
+  if (b.dataset.t === 'tAjustes') { llenarSelect($('aQuien'), cfg.personas.map(p => [p, p]), quien); pintarCreditos(); pintarListas(); }
   scrollTo(0, 0);
 });
 function cambiarMes(delta) {
