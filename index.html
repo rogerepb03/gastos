@@ -39,6 +39,11 @@ header h1{font-size:17px;margin:0;font-weight:700;letter-spacing:-.01em}
 .tot small{color:var(--muted);font-size:13px}
 .tot .big{font-size:40px;font-weight:750;letter-spacing:-.02em;margin:2px 0;font-variant-numeric:tabular-nums}
 .tot .sub{color:var(--muted);font-size:13px}
+.tot .det{text-align:left;font-size:13.5px;margin-top:8px}
+.tot .det .kv{padding:5px 0}
+.cred{display:flex;justify-content:space-between;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line);cursor:pointer}
+.cred small{display:block;color:var(--muted);font-size:12.5px}
+.cred b{font-variant-numeric:tabular-nums;white-space:nowrap}
 .barra{height:8px;background:var(--chip);border-radius:8px;overflow:hidden;margin-top:12px}
 .barra i{display:block;height:100%;background:var(--accent);border-radius:8px}
 .barra.pasado i{background:var(--warn)}
@@ -151,7 +156,8 @@ nav button.on{color:var(--accent);font-weight:650}
     <div class="card tot">
       <small id="totLbl">Gastado este mes</small>
       <div class="big" id="tot">$ 0</div>
-      <div class="sub" id="totSub"></div>
+      <div class="det" id="totDet"></div>
+      <div class="sub" id="totSub" style="margin-top:8px"></div>
       <div class="barra hidden" id="pres"><i></i></div>
       <div class="sub hidden" id="presTxt" style="margin-top:6px"></div>
     </div>
@@ -179,7 +185,7 @@ nav button.on{color:var(--accent);font-weight:650}
   <!-- RESUMEN -->
   <div id="tResumen" class="hidden">
     <div class="card">
-      <div class="campo"><label for="rDia">Hasta el día</label><input id="rDia" type="number" inputmode="numeric" min="1" max="31"></div>
+      <div class="campo"><label for="rDia">Compras hasta el día</label><input id="rDia" type="number" inputmode="numeric" min="1" max="31"></div>
       <div style="margin-top:10px" id="rTot"></div>
     </div>
     <h2>Por categoría</h2><div class="card" id="rCat"></div>
@@ -189,6 +195,11 @@ nav button.on{color:var(--accent);font-weight:650}
 
   <!-- AJUSTES -->
   <div id="tAjustes" class="hidden">
+    <h2>Créditos y cuotas fijas</h2>
+    <div class="card" style="padding:4px 12px 12px">
+      <div id="aCred"></div>
+      <button class="btn sec" id="aCredNuevo" style="margin-top:10px">+ Agregar crédito</button>
+    </div>
     <h2>Compartir</h2>
     <div class="card">
       <p style="margin:0 0 12px;color:var(--muted);font-size:14px">Envía este enlace por WhatsApp. Quien lo abra en Chrome queda conectado a la misma planilla.</p>
@@ -207,7 +218,7 @@ nav button.on{color:var(--accent);font-weight:650}
       <div style="height:8px"></div>
       <button class="btn peligro" id="aReset">Desconectar este teléfono</button>
     </div>
-    <p class="pie">Las categorías, tarjetas, dividendo y presupuesto se editan en la Google Sheet.<br>v<span id="ver"></span></p>
+    <p class="pie">Las categorías, tarjetas y presupuesto se editan en la Google Sheet.<br>v<span id="ver"></span></p>
   </div>
 </main>
 
@@ -220,7 +231,7 @@ nav button.on{color:var(--accent);font-weight:650}
 <script src="parser.js"></script>
 <script src="importar.js"></script>
 <script>
-const VERSION = '2.2';
+const VERSION = '2.3';
 const $ = id => document.getElementById(id);
 const clp = n => '$ ' + Math.round(n || 0).toLocaleString('es-CL');
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -243,7 +254,7 @@ let conn = LS.get('conn', null);          // {u: url /exec, k: clave}
 let quien = LS.get('quien', '');
 let mes = mesDe(new Date());
 let datos = LS.get('cache.' + mes, null); // {gastos, config}
-let cfg = LS.get('cfg', { personas: ['Roger', 'Gaby'], categorias: [{ nombre: 'Otros', emoji: '📦', claves: '' }], tarjetas: [], dividendo_uf: 0, uf: 0, presupuesto: 0 });
+let cfg = LS.get('cfg', { personas: ['Roger', 'Gaby'], categorias: [{ nombre: 'Otros', emoji: '📦', claves: '' }], tarjetas: [], creditos: [], uf: 0, presupuesto: 0 });
 let pend = LS.get('pend', []);            // cola de cambios sin enviar (modo sin internet)
 let enLinea = true, cargando = false;
 
@@ -308,13 +319,14 @@ function setEnLinea(v) { enLinea = v; $('dot').classList.toggle('off', !v || pen
 // gastos visibles = servidor + cambios pendientes
 const mesG = x => x.mes || x.fecha.slice(0, 7);          // mes en que cuenta (facturación) o el de la fecha
 const facturado = x => !!x.mes && x.mes !== x.fecha.slice(0, 7);
+const delMes = x => mesG(x) === mes || x.fecha.slice(0, 7) === mes;   // cuenta en este mes o se compró en este mes
 function gastosVisibles() {
   let g = ((datos && datos.gastos) || []).map(x => Object.assign({}, x));
   for (const op of pend) {
-    if (op.accion === 'agregar' && mesG(op.gasto) === mes && !g.some(x => x.id === op.gasto.id)) g.push(Object.assign({ pend: true }, op.gasto));
+    if (op.accion === 'agregar' && delMes(op.gasto) && !g.some(x => x.id === op.gasto.id)) g.push(Object.assign({ pend: true }, op.gasto));
     if (op.accion === 'editar') {
       g = g.filter(x => x.id !== op.gasto.id);
-      if (mesG(op.gasto) === mes) g.push(Object.assign({ pend: true }, op.gasto));
+      if (delMes(op.gasto)) g.push(Object.assign({ pend: true }, op.gasto));
     }
     if (op.accion === 'borrar') g = g.filter(x => x.id !== op.id);
   }
@@ -326,11 +338,22 @@ function calc(hastaDia) {
   const [y, m] = mes.split('-').map(Number);
   const dm = new Date(y, m, 0).getDate(), hoy = new Date();
   let hasta = hastaDia ? Math.min(hastaDia, dm) : (mes === mesDe(hoy) ? hoy.getDate() : (mes < mesDe(hoy) ? dm : 0));
-  // lo cargado a otro mes (cartola facturada) cuenta entero, sin importar el día
-  const g = gastosVisibles().filter(x => facturado(x) || Number(x.fecha.slice(8)) <= hasta);
-  const gastos = g.reduce((s, x) => s + x.monto, 0);
-  const dividendo = (cfg.dividendo_uf || 0) * (cfg.uf || 0) * hasta / dm;
-  return { hasta, dm, g, gastos, dividendo, total: gastos + dividendo };
+  const todos = gastosVisibles();
+  const g = todos.filter(x => mesG(x) === mes);                                   // lo que se paga este mes (cartolas incluidas)
+  const compras = todos.filter(x => x.fecha.slice(0, 7) === mes && Number(x.fecha.slice(8)) <= hasta);   // lo comprado este mes
+  const gastos = g.reduce((s, x) => s + x.monto, 0), gastado = compras.reduce((s, x) => s + x.monto, 0);
+  const cuotas = cuotasDe(mes), credTot = cuotas.reduce((s, q) => s + q.monto, 0);
+  return { hasta, dm, g, gastos, gastado, cuotas, credTot, total: gastos + credTot };
+}
+// cuotas de créditos que tocan en el mes m (el dividendo en UF se pasa a pesos con la UF del día)
+const difMeses = (a, b) => { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
+function cuotasDe(m) {
+  return (cfg.creditos || []).map(c => {
+    const i = difMeses(c.desde, m);
+    if (!(i >= 0 && i < c.cuotas)) return null;
+    return { c, nombre: c.nombre, monto: c.moneda === 'UF' ? c.monto * (cfg.uf || 0) : c.monto,
+      etiqueta: c.n0 ? 'cuota ' + (c.n0 + i) + ' de ' + (c.n0 + c.cuotas - 1) : 'quedan ' + (c.cuotas - i) + ' cuotas' };
+  }).filter(Boolean);
 }
 
 // ---------- pintar ----------
@@ -344,9 +367,13 @@ function pintar() {
   $('mSig').style.visibility = mes >= mesMas(mesDe(new Date()), 1) ? 'hidden' : 'visible';
   const c = calc();
   const esActual = mes === mesDe(new Date());
-  $('totLbl').textContent = esActual ? 'Gastado este mes (al día ' + c.hasta + ')' : 'Gastado en ' + MESES[m - 1];
+  $('totLbl').textContent = 'A pagar en ' + MESES[m - 1];
   $('tot').textContent = clp(c.total);
-  $('totSub').textContent = c.dividendo ? 'Gastos ' + clp(c.gastos) + ' + dividendo devengado ' + clp(c.dividendo) : (c.g.length + ' movimiento' + (c.g.length === 1 ? '' : 's'));
+  const D = $('totDet'); D.textContent = '';
+  const linea = (a, b) => D.append(el('div', { className: 'kv' }, el('span', { textContent: a }), el('b', { textContent: clp(b) })));
+  linea('Gastos y tarjetas (' + c.g.length + ')', c.gastos);
+  c.cuotas.forEach(q => linea(q.nombre + ' · ' + q.etiqueta, q.monto));
+  $('totSub').textContent = (esActual ? 'Llevas gastado este mes (compras al día ' + c.hasta + '): ' : 'Compras hechas en ' + MESES[m - 1] + ': ') + clp(c.gastado);
   const P = cfg.presupuesto || 0;
   $('pres').classList.toggle('hidden', !P); $('presTxt').classList.toggle('hidden', !P);
   if (P) {
@@ -375,6 +402,7 @@ function pintar() {
     L.append(fila);
   }
   if (!$('tResumen').classList.contains('hidden')) pintarResumen();
+  if (!$('tAjustes').classList.contains('hidden')) pintarCreditos();
 }
 function etiquetaDia(f) {
   const h = new Date(), a = new Date(); a.setDate(h.getDate() - 1);
@@ -387,9 +415,12 @@ function pintarResumen() {
   const c = calc(dia);
   if (!dia) $('rDia').placeholder = String(c.hasta);
   const T = $('rTot'); T.textContent = '';
-  T.append(el('div', { className: 'kv' }, el('span', { textContent: 'Gastos al día ' + c.hasta }), el('b', { textContent: clp(c.gastos) })));
-  if (c.dividendo) T.append(el('div', { className: 'kv' }, el('span', { textContent: 'Dividendo devengado (' + cfg.dividendo_uf + ' UF)' }), el('b', { textContent: clp(c.dividendo) })));
-  T.append(el('div', { className: 'kv' }, el('span', { textContent: 'Total' }), el('b', { textContent: clp(c.total) })));
+  const kv = (a, b, fuerte) => T.append(el('div', { className: 'kv' }, el('span', { textContent: a }), el(fuerte ? 'b' : 'span', { textContent: clp(b) })));
+  kv('Compras hechas este mes al día ' + c.hasta, c.gastado);
+  T.append(el('div', { className: 'kv', style: 'margin-top:10px' }, el('b', { textContent: 'A pagar en ' + MESES[Number(mes.slice(5)) - 1] })));
+  kv('Gastos y tarjetas', c.gastos);
+  c.cuotas.forEach(q => kv(q.nombre + ' (' + q.etiqueta + (q.c.moneda === 'UF' ? ', ' + q.c.monto.toLocaleString('es-CL', { maximumFractionDigits: 4 }) + ' UF' : '') + ')', q.monto));
+  kv('Total a pagar', c.total, true);
   const grupo = (key, cont, conEmoji) => {
     const s = {}; c.g.forEach(x => { const k = x[key] || '—'; s[k] = (s[k] || 0) + x.monto; });
     const arr = Object.entries(s).sort((a, b) => b[1] - a[1]), max = arr.length ? arr[0][1] : 1;
@@ -611,6 +642,69 @@ function abrirImportador() {
   };
 }
 
+// ---------- créditos y cuotas fijas (dividendo, consumo, etc.) ----------
+// Se guardan en la hoja Creditos: desde = mes de la primera cuota pendiente, cuotas = cuántas faltan desde ese mes.
+function pintarCreditos() {
+  const L = $('aCred'); L.textContent = '';
+  const hoyM = mesDe(new Date()), lista = cfg.creditos || [];
+  if (!lista.length) L.append(el('div', { className: 'vacio', textContent: 'Sin créditos. Agrega el dividendo, créditos de consumo, etc.' }));
+  lista.forEach(c => {
+    const i = Math.max(0, difMeses(c.desde, hoyM)), quedan = c.cuotas - i, fin = mesMas(c.desde, c.cuotas - 1);
+    const pesos = c.moneda === 'UF' ? c.monto * (cfg.uf || 0) : c.monto;
+    const fila = el('div', { className: 'cred' },
+      el('div', {}, el('span', { textContent: c.nombre }),
+        el('small', { textContent: (quedan > 0 ? (c.n0 ? 'cuota ' + (c.n0 + i) + ' de ' + (c.n0 + c.cuotas - 1) + ' · ' : '') + 'quedan ' + quedan + ' · última en ' + nombreMes(fin) : 'terminado') +
+          (c.dia ? ' · vence el ' + c.dia : '') })),
+      el('b', { textContent: (c.moneda === 'UF' ? c.monto.toLocaleString('es-CL', { maximumFractionDigits: 4 }) + ' UF ≈ ' : '') + clp(pesos) }));
+    fila.onclick = () => editarCredito(c);
+    L.append(fila);
+  });
+}
+$('aCredNuevo').onclick = () => editarCredito(null);
+function editarCredito(c) {
+  const hoyM = mesDe(new Date());
+  const base = c && c.desde > hoyM ? c.desde : hoyM;            // los campos se piden desde este mes
+  const i = c ? difMeses(c.desde, base) : 0;
+  const velo = el('div', { className: 'velo' });
+  const n = el('input', { type: 'text', id: 'cN', maxLength: 60, value: c ? c.nombre : '', placeholder: 'Ej: Crédito de consumo' });
+  const m = el('input', { type: 'text', id: 'cM', inputMode: 'decimal', value: c ? (c.moneda === 'UF' ? String(c.monto).replace('.', ',') : clp(c.monto)) : '' });
+  const mo = el('select', { id: 'cMo' }); llenarSelect(mo, [['CLP', 'Pesos'], ['UF', 'UF']], c ? c.moneda : 'CLP');
+  const q = el('input', { type: 'number', id: 'cQ', inputMode: 'numeric', min: 1, value: c ? Math.max(0, c.cuotas - i) : '' });
+  const k = el('input', { type: 'number', id: 'cK', inputMode: 'numeric', min: 1, value: c && c.n0 ? c.n0 + i : '', placeholder: 'opcional' });
+  const d = el('input', { type: 'number', id: 'cD', inputMode: 'numeric', min: 1, max: 31, value: c && c.dia ? c.dia : '', placeholder: 'opcional' });
+  const campo = (lbl, inp, cls) => el('div', { className: 'campo ' + (cls || '') }, el('label', { textContent: lbl, htmlFor: inp.id }), inp);
+  const ok = el('button', { className: 'btn', textContent: 'Guardar' });
+  const bo = el('button', { className: 'btn peligro', textContent: c ? 'Borrar' : 'Cancelar' });
+  const mn = MESES[Number(base.slice(5)) - 1];
+  velo.append(el('div', { className: 'hoja' }, el('h3', { textContent: c ? 'Editar crédito' : 'Nuevo crédito' }),
+    campo('Nombre', n, 'full'), campo('Monto de la cuota', m, 'monto'), campo('Moneda', mo),
+    campo('Cuotas que faltan (contando la de ' + mn + ')', q, 'full'),
+    campo('N° de la cuota de ' + mn, k), campo('Día de vencimiento', d),
+    el('p', { className: 'ancho', style: 'margin:0;color:var(--muted);font-size:13px', textContent: 'La cuota se suma a "A pagar" de ' + mn + ' y de los meses siguientes hasta terminar.' }),
+    bo, ok));
+  document.body.append(velo);
+  const cerrar = () => velo.remove();
+  velo.onclick = e => { if (e.target === velo) cerrar(); };
+  ok.onclick = () => {
+    const uf = mo.value === 'UF';
+    const t = String(m.value).trim();   // UF: acepta 11,7594 o 11.7594
+    const monto = uf ? Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) : leerPesos(t);
+    const cuotas = Math.round(Number(q.value));
+    if (!(monto > 0)) return toast('Falta el monto de la cuota');
+    if (!(cuotas > 0)) return toast('Indica cuántas cuotas faltan');
+    const nuevo = { id: c ? c.id : 'cred-' + nuevoId().slice(0, 12), nombre: n.value.trim() || 'Crédito', monto, moneda: uf ? 'UF' : 'CLP',
+      desde: base, cuotas, n0: Math.round(Number(k.value)) || 0, dia: Math.round(Number(d.value)) || 0 };
+    cfg.creditos = (cfg.creditos || []).filter(x => x.id !== nuevo.id).concat([nuevo]); LS.set('cfg', cfg);
+    encolar({ accion: 'credito', credito: nuevo }); pintarCreditos(); cerrar(); toast('Crédito guardado');
+  };
+  bo.onclick = () => {
+    if (!c) return cerrar();
+    if (bo.dataset.seguro !== '1') { bo.dataset.seguro = '1'; bo.textContent = '¿Seguro? Toca otra vez'; return; }
+    cfg.creditos = cfg.creditos.filter(x => x.id !== c.id); LS.set('cfg', cfg);
+    encolar({ accion: 'borrarCredito', id: c.id }); pintarCreditos(); cerrar(); toast('Crédito borrado');
+  };
+}
+
 // ---------- avisos ----------
 let tTimer;
 function toast(msg, accion, fn) {
@@ -625,7 +719,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   ['tInicio', 'tResumen', 'tAjustes'].forEach(id => $(id).classList.toggle('hidden', id !== b.dataset.t));
   if (b.dataset.t === 'tResumen') pintarResumen();
-  if (b.dataset.t === 'tAjustes') llenarSelect($('aQuien'), cfg.personas.map(p => [p, p]), quien);
+  if (b.dataset.t === 'tAjustes') { llenarSelect($('aQuien'), cfg.personas.map(p => [p, p]), quien); pintarCreditos(); }
   scrollTo(0, 0);
 });
 function cambiarMes(delta) {
