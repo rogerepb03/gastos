@@ -55,7 +55,7 @@
   const esCuota = s => /^\s*\d{1,2}\s*\/\s*\d{1,2}\s*$/.test(String(s)) || /^\s*\d{1,2}\s+de\s+\d{1,2}\s*$/i.test(String(s));
 
   // ---------- filas ----------
-  const OMITIR = /\b(pago(s)?( de)? (tarjeta|tc|total|minimo|recibido)|pago pac|pago en linea|abono|reverso|saldo|cupo|total|subtotal|facturado|monto (a|total)|periodo|vencimiento|resumen|tasa|cae|nro|numero de tarjeta)\b/;
+  const OMITIR = /\b(pago(s)?( de)? (tarjeta|tc|total|minimo|recibido)|pago pac|pago en linea|abono|reverso|saldo|cupo|total|subtotal|facturado|monto (a|total|cancelado)|periodo|vencimiento|resumen|tasa|cae|nro|numero de tarjeta)\b/;
   const ENCABEZADO = /\b(fecha|descripcion|detalle|monto|movimiento|operacion|cargo)\b/;
 
   function leerFila(celdas, hoy) {
@@ -97,7 +97,8 @@
       desc = resto.slice(0, elegido.index).replace(/\$|\b\d{5,}\b/g, ' ').replace(/\s+/g, ' ').trim() || resto.replace(elegido[0], ' ').replace(/\s+/g, ' ').trim();
     }
     if (monto == null || !Math.abs(monto)) return null;
-    desc = desc.replace(/\b\d{6,}\b/g, ' ').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim();
+    desc = desc.replace(/\b\d{6,}\b/g, ' ').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/\s+\d{1,2}-\d{1,2}\s+cuotas?$/i, '').replace(/\s+compras?$/i, '');   // "LG 8-12 CUOTA", "ENEL COMPRAS" (Itaú)
     if (!desc || OMITIR.test(norm(desc))) return null;
     if (desc === desc.toUpperCase()) desc = desc.toLowerCase().replace(/(^|\s)\S/g, s => s.toUpperCase());
     return { fecha, desc: desc.slice(0, 80), monto: Math.round(Math.abs(monto)), abono: monto < 0, cuota };

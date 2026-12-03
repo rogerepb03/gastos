@@ -220,13 +220,15 @@ nav button.on{color:var(--accent);font-weight:650}
 <script src="parser.js"></script>
 <script src="importar.js"></script>
 <script>
-const VERSION = '2.1.1';
+const VERSION = '2.2';
 const $ = id => document.getElementById(id);
 const clp = n => '$ ' + Math.round(n || 0).toLocaleString('es-CL');
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const mesDe = d => d.getFullYear() + '-' + pad(d.getMonth() + 1);
+const mesMas = (m, n) => { const [y, k] = m.split('-').map(Number); return mesDe(new Date(y, k - 1 + n, 1)); };
+const nombreMes = m => MESES[Number(m.slice(5)) - 1] + ' ' + m.slice(0, 4);
 const nuevoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 
 // ---------- almacenamiento local (con try/catch por si el navegador lo bloquea) ----------
@@ -304,11 +306,16 @@ function encolar(op) { pend.push(op); LS.set('pend', pend); pintar(); cargar(); 
 function setEnLinea(v) { enLinea = v; $('dot').classList.toggle('off', !v || pend.length > 0); $('dot').title = v ? (pend.length ? 'Enviando…' : 'Sincronizado') : 'Sin conexión: se guardará al volver internet'; }
 
 // gastos visibles = servidor + cambios pendientes
+const mesG = x => x.mes || x.fecha.slice(0, 7);          // mes en que cuenta (facturación) o el de la fecha
+const facturado = x => !!x.mes && x.mes !== x.fecha.slice(0, 7);
 function gastosVisibles() {
   let g = ((datos && datos.gastos) || []).map(x => Object.assign({}, x));
   for (const op of pend) {
-    if (op.accion === 'agregar' && op.gasto.fecha.slice(0, 7) === mes && !g.some(x => x.id === op.gasto.id)) g.push(Object.assign({ pend: true }, op.gasto));
-    if (op.accion === 'editar') g = g.map(x => x.id === op.gasto.id ? Object.assign({ pend: true }, op.gasto) : x).filter(x => x.fecha.slice(0, 7) === mes);
+    if (op.accion === 'agregar' && mesG(op.gasto) === mes && !g.some(x => x.id === op.gasto.id)) g.push(Object.assign({ pend: true }, op.gasto));
+    if (op.accion === 'editar') {
+      g = g.filter(x => x.id !== op.gasto.id);
+      if (mesG(op.gasto) === mes) g.push(Object.assign({ pend: true }, op.gasto));
+    }
     if (op.accion === 'borrar') g = g.filter(x => x.id !== op.id);
   }
   return g;
@@ -319,7 +326,8 @@ function calc(hastaDia) {
   const [y, m] = mes.split('-').map(Number);
   const dm = new Date(y, m, 0).getDate(), hoy = new Date();
   let hasta = hastaDia ? Math.min(hastaDia, dm) : (mes === mesDe(hoy) ? hoy.getDate() : (mes < mesDe(hoy) ? dm : 0));
-  const g = gastosVisibles().filter(x => Number(x.fecha.slice(8)) <= hasta);
+  // lo cargado a otro mes (cartola facturada) cuenta entero, sin importar el día
+  const g = gastosVisibles().filter(x => facturado(x) || Number(x.fecha.slice(8)) <= hasta);
   const gastos = g.reduce((s, x) => s + x.monto, 0);
   const dividendo = (cfg.dividendo_uf || 0) * (cfg.uf || 0) * hasta / dm;
   return { hasta, dm, g, gastos, dividendo, total: gastos + dividendo };
@@ -333,7 +341,7 @@ function pintar() {
   setEnLinea(enLinea); mostrarSubiendo();
   const [y, m] = mes.split('-').map(Number);
   $('mTxt').textContent = MESES[m - 1] + ' ' + y;
-  $('mSig').style.visibility = mes >= mesDe(new Date()) ? 'hidden' : 'visible';
+  $('mSig').style.visibility = mes >= mesMas(mesDe(new Date()), 1) ? 'hidden' : 'visible';
   const c = calc();
   const esActual = mes === mesDe(new Date());
   $('totLbl').textContent = esActual ? 'Gastado este mes (al día ' + c.hasta + ')' : 'Gastado en ' + MESES[m - 1];
@@ -361,7 +369,7 @@ function pintar() {
     const fila = el('div', { className: 'mov' + (x.pend ? ' pend' : '') },
       el('div', { className: 'em', textContent: emojiDe(x.categoria) }),
       el('div', { className: 'tx' }, el('b', { textContent: x.desc || x.categoria }),
-        el('small', { textContent: [x.categoria, x.tarjeta, x.quien].filter(Boolean).join(' · ') + (x.pend ? ' · enviando…' : '') })),
+        el('small', { textContent: [x.categoria, x.tarjeta, x.quien, facturado(x) ? 'cuenta en ' + MESES[Number(x.mes.slice(5)) - 1] : ''].filter(Boolean).join(' · ') + (x.pend ? ' · enviando…' : '') })),
       el('div', { className: 'm', textContent: clp(x.monto) }));
     fila.onclick = () => abrirEditor(x);
     L.append(fila);
@@ -470,19 +478,25 @@ function abrirEditor(x) {
   const c = el('select', { id: 'eC' }); llenarSelect(c, opcCat(), x.categoria);
   const t = el('select', { id: 'eT' }); llenarSelect(t, opcTj(), x.tarjeta);
   const d = el('input', { type: 'text', value: x.desc || '', maxLength: 80, id: 'eD' });
+  const p = el('select', { id: 'eP' });
+  const opcMes = () => { const fm = (f.value || x.fecha).slice(0, 7), v = p.value || x.mes || '';
+    const l = [['', 'El mes de la compra']].concat([1, 2].map(n => [mesMas(fm, n), nombreMes(mesMas(fm, n))]));
+    if (v && v !== fm && !l.some(o => o[0] === v)) l.push([v, nombreMes(v)]);
+    llenarSelect(p, l, v === fm ? '' : v); };
+  opcMes(); f.addEventListener('change', opcMes);
   const campo = (lbl, inp, cls) => el('div', { className: 'campo ' + (cls || '') }, el('label', { textContent: lbl, htmlFor: inp.id }), inp);
   const ok = el('button', { className: 'btn', textContent: 'Guardar cambios' });
   const bo = el('button', { className: 'btn peligro', textContent: 'Borrar' });
   const ce = el('button', { className: 'btn sec ancho', textContent: 'Cerrar' });
   const hoja = el('div', { className: 'hoja' }, el('h3', { textContent: 'Editar gasto' + (x.quien ? ' de ' + x.quien : '') }),
-    campo('Descripción', d, 'full'), campo('Monto', m, 'monto'), campo('Fecha', f), campo('Categoría', c), campo('Tarjeta', t), bo, ok, ce);
+    campo('Descripción', d, 'full'), campo('Monto', m, 'monto'), campo('Fecha', f), campo('Categoría', c), campo('Tarjeta', t), campo('Cuenta en (facturación)', p, 'full'), bo, ok, ce);
   velo.append(hoja); document.body.append(velo);
   const cerrar = () => velo.remove();
   velo.onclick = e => { if (e.target === velo) cerrar(); };
   ce.onclick = cerrar;
   ok.onclick = () => {
     const monto = leerPesos(m.value); if (!monto) return toast('Monto inválido');
-    encolar({ accion: 'editar', gasto: Object.assign({}, x, { pend: undefined, monto, fecha: f.value || x.fecha, categoria: c.value, tarjeta: t.value, desc: d.value.trim() }) });
+    encolar({ accion: 'editar', gasto: Object.assign({}, x, { pend: undefined, monto, fecha: f.value || x.fecha, categoria: c.value, tarjeta: t.value, desc: d.value.trim(), mes: p.value }) });
     cerrar(); toast('Cambios guardados');
   };
   bo.onclick = () => {
@@ -515,7 +529,8 @@ function abrirImportador() {
     res, el('div', { className: 'pieimp' }, agregarB));
   document.body.append(caja);
   cerrar.onclick = () => caja.remove();
-  let filas = [];
+  let filas = [], perSug = mes;
+  const per = el('select', { id: 'iPer' });
 
   leerB.onclick = async () => {
     if (!arch.files[0] && !txt.value.trim()) return toast('Elige un archivo o pega el texto');
@@ -523,7 +538,11 @@ function abrirImportador() {
     try {
       filas = await Cartola.leer({ archivo: arch.files[0], texto: txt.value });
       // duplicados: compara con lo que ya está en la planilla (misma fecha y monto)
-      const meses = [...new Set(filas.map(f => f.fecha.slice(0, 7)))], existentes = new Set();
+      // mes de facturación sugerido: el de la compra más reciente (sin contar cuotas antiguas)
+      const base = filas.filter(f => !f.cuota).length ? filas.filter(f => !f.cuota) : filas;
+      perSug = base.map(f => f.fecha.slice(0, 7)).sort().pop() || mes;
+      const hoyM = mesDe(new Date());
+      const meses = [...new Set(filas.map(f => f.fecha.slice(0, 7)).concat([perSug, hoyM, mesMas(hoyM, 1)]))], existentes = new Set();
       for (const m of meses) {
         let g = m === mes ? gastosVisibles() : null;
         if (!g) { try { g = (await apiGet(m)).gastos; } catch (e) { g = (LS.get('cache.' + m, null) || { gastos: [] }).gastos; } }
@@ -551,6 +570,12 @@ function abrirImportador() {
     res.textContent = '';
     if (!filas.length) { res.append(el('div', { className: 'card vacio', textContent: 'No encontré movimientos con fecha y monto. Prueba con otro formato (Excel suele funcionar mejor) o pega el texto.' })); resumen(); return; }
     const dups = filas.filter(f => f.dup).length;
+    const hoyM = mesDe(new Date()), ms = [-2, -1, 0, 1].map(n => mesMas(hoyM, n));
+    if (!ms.includes(perSug)) ms.push(perSug);
+    llenarSelect(per, [['', 'El mes de cada compra']].concat(ms.sort().map(m => [m, nombreMes(m)])), perSug);
+    res.append(el('div', { className: 'card' }, el('div', { className: 'campo' },
+      el('label', { textContent: '¿En qué mes se suman? (mes de facturación)', htmlFor: 'iPer' }), per),
+      el('p', { className: 'nota', textContent: 'Todo lo marcado se suma a ese mes, aunque la compra haya sido antes (incluye las cuotas). Cada gasto guarda su fecha real.' })));
     res.append(el('h2', { textContent: filas.length + ' movimientos encontrados' + (dups ? ' · ' + dups + ' ya estaban' : '') }));
     const card = el('div', { className: 'card', style: 'padding:4px 12px' });
     filas.forEach(f => {
@@ -574,10 +599,12 @@ function abrirImportador() {
   agregarB.onclick = () => {
     const sel = filas.filter(f => f.ok); if (!sel.length) return;
     LS.set('tj.imp', tj.value);
+    const pm = per.value;
     sel.forEach(f => pend.push({ accion: 'agregar', gasto: { id: nuevoId(), fecha: f.fecha, monto: f.monto, categoria: f.categoria,
-      tarjeta: tj.value, desc: f.desc, quien, texto: 'cartola' + (f.cuota ? ' cuota ' + f.cuota : '') } }));
+      tarjeta: tj.value, desc: f.desc, quien, texto: 'cartola' + (f.cuota ? ' cuota ' + f.cuota : ''),
+      mes: pm && pm !== f.fecha.slice(0, 7) ? pm : '' } }));
     LS.set('pend', pend);
-    const ult = sel.map(f => f.fecha.slice(0, 7)).sort().pop();
+    const ult = pm || sel.map(f => f.fecha.slice(0, 7)).sort().pop();
     if (ult !== mes) { mes = ult; datos = LS.get('cache.' + mes, null); }
     caja.remove(); pintar(); cargar();
     toast(sel.length + ' gastos agregados. Se están subiendo a la planilla.');
@@ -603,7 +630,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 });
 function cambiarMes(delta) {
   const [y, m] = mes.split('-').map(Number); const d = new Date(y, m - 1 + delta, 1);
-  if (mesDe(d) > mesDe(new Date())) return;
+  if (mesDe(d) > mesMas(mesDe(new Date()), 1)) return;   // hasta el mes siguiente (cartolas por facturar)
   mes = mesDe(d); datos = LS.get('cache.' + mes, null); $('rDia').value = ''; pintar(); cargar();
 }
 $('mAnt').onclick = () => cambiarMes(-1); $('mSig').onclick = () => cambiarMes(1);
