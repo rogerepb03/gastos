@@ -245,7 +245,7 @@ nav button.on{color:var(--accent);font-weight:650}
 <script src="parser.js"></script>
 <script src="importar.js"></script>
 <script>
-const VERSION = '2.4';
+const VERSION = '2.5';
 const $ = id => document.getElementById(id);
 const clp = n => '$ ' + Math.round(n || 0).toLocaleString('es-CL');
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -481,7 +481,8 @@ function previsualizar() {
   llenarSelect($('pTj'), opcTj(), actual.tarjeta || '');
   $('prev').classList.remove('hidden'); $('ayuda').classList.add('hidden');
   $('pOk').disabled = !actual.monto;
-  $('pOk').textContent = actual.monto ? 'Guardar ' + clp(actual.monto) : 'Falta el monto';
+  $('pOk').textContent = actual.monto ? (actual.dudoso ? '¿Monto bien? Guardar ' : 'Guardar ') + clp(actual.monto) : 'Falta el monto';
+  $('pMonto').style.outline = actual.dudoso ? '3px solid #f5a623' : '';
 }
 function guardar() {
   if (!actual) return;
@@ -512,13 +513,15 @@ $('pOk').onclick = guardar;
   r.onstart = () => { escuchando = true; final = ''; $('mic').classList.add('escuchando'); $('txt').placeholder = 'Te escucho…'; };
   r.onresult = e => {
     let t = ''; final = '';
-    for (const res of e.results) { t += res[0].transcript; if (res.isFinal) final += res[0].transcript; }
+    const unir = (a, b) => a && b && !/^\s/.test(b) && !/\s$/.test(a) ? a + ' ' + b : a + b;   // trozos del dictado con espacio
+    for (const res of e.results) { t = unir(t, res[0].transcript); if (res.isFinal) final = unir(final, res[0].transcript); }
     $('txt').value = t; previsualizar();
   };
   r.onerror = e => { if (e.error === 'not-allowed') toast('Permite el micrófono a Chrome para dictar'); else if (e.error === 'no-speech') toast('No te escuché, prueba otra vez'); };
   r.onend = () => {
     escuchando = false; $('mic').classList.remove('escuchando'); $('txt').placeholder = 'Ej: super lider 25 mil banco de chile';
-    if (final && actual && actual.monto) guardar();      // dictado con monto → se guarda solo (con Deshacer)
+    if (final && actual && actual.monto && !actual.dudoso) guardar();      // dictado con monto claro → se guarda solo (con Deshacer)
+    else if (final && actual && actual.dudoso) { toast('Revisa el monto antes de guardar'); $('pMonto').focus(); }
     else if (final) toast('No entendí el monto: escríbelo y toca Guardar');
   };
   $('mic').onclick = () => { if (escuchando) r.stop(); else { try { r.start(); } catch (e) {} } };

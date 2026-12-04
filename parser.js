@@ -15,15 +15,22 @@
     media: 0.5, medio: 0.5 };
   const MULT = { mil: 1000, millon: 1e6, millones: 1e6 };
   const AMBIGUAS = { once: 1, un: 1, una: 1, uno: 1, media: 1, medio: 1 }; // solo son número si siguen más números
+  // número en dígitos que forma parte de una cifra dicha a medias: "2 mil 840", "1,5 millones"
+  const DIG = /^\d+(?:[.,]\d+)?$/;
+  const numDig = w => /^\d{1,3}(?:[.,]\d{3})+$/.test(w) ? Number(w.replace(/[.,]/g, '')) : Number(w.replace(',', '.'));
   function palabrasANumeros(t) {
     const tk = t.split(/\s+/), out = [];
     for (let i = 0; i < tk.length; i++) {
-      if (!(tk[i] in U) && !(tk[i] in MULT)) { out.push(tk[i]); continue; }
-      let j = i, total = 0, grupo = 0, visto = false;
+      const empiezaDig = DIG.test(tk[i]) && (tk[i + 1] in MULT);
+      if (!(tk[i] in U) && !(tk[i] in MULT) && !empiezaDig) { out.push(tk[i]); continue; }
+      let j = i, total = 0, grupo = 0, visto = false, ultMult = Infinity;
       while (j < tk.length) {
         const w = tk[j];
         if (w in U) { grupo += U[w]; visto = true; }
-        else if (w in MULT) { total += (grupo || 1) * MULT[w]; grupo = 0; visto = true; }
+        else if (w in MULT) { total += (grupo || 1) * MULT[w]; grupo = 0; visto = true; ultMult = MULT[w]; }
+        else if (DIG.test(w) && !visto && (tk[j + 1] in MULT)) { grupo += numDig(w); visto = true; }          // "2 mil"
+        else if (/^\d+$/.test(w) && total && !grupo && +w < ultMult && !/^cuotas?$/.test(tk[j + 1] || '')) { grupo += +w; } // "mil 840"
+
         else if (w === 'y' && visto && j + 1 < tk.length && (tk[j + 1] in U)) { /* "treinta y cinco" */ }
         else break;
         j++;
@@ -39,21 +46,41 @@
 
   // --- monto ---
   const UNIDAD = { mil: 1000, k: 1000, luca: 1000, lucas: 1000, palo: 1e6, palos: 1e6, millon: 1e6, millones: 1e6 };
-  const RE_NUM = /\$?\s*(\d{1,3}(?:[.,]\d{3})+(?![\d])|\d+(?:[.,]\d{1,2})?|\d+)\s*(mil|k|lucas?|palos?|millon(?:es)?)?(?![a-z\d])/g;
-  function leerMonto(t) {
+  // Un monto = un BLOQUE de números seguidos. El dictado a veces corta la cifra: "2 840", "2.8 40", "2:40", "$ 2.840".
+  // Todo el bloque es UNA cifra (nunca se elige "el más grande" de los pedazos).
+  // Prioridad: con $ o "pesos" > con unidad (mil, lucas) > cifra completa (≥ 100) > número chico (40 → 40.000).
+  // dudoso = el monto se adivinó (cifra cortada o número chico) → la voz NO guarda sola, te pide revisarlo.
+  const ES_NUM = w => /^\$?\d[\d.,:]*$/.test(w) || w === '$';
+  function leerMonto(tk) {
     let mejor = null;
-    for (const m of t.matchAll(RE_NUM)) {
-      const despues = t.slice(m.index + m[0].length, m.index + m[0].length + 8);
-      if (/^\s*cuotas?/.test(despues)) continue;               // "3 cuotas" no es monto
-      let s = m[1], v;
-      if (/^\d{1,3}([.,]\d{3})+$/.test(s)) v = Number(s.replace(/[.,]/g, ''));  // 25.000 / 25,000
-      else v = Number(s.replace(',', '.'));                                   // 1,5 / 12
-      const u = m[2] ? UNIDAD[m[2]] : 1;
-      v = v * u;
-      if (!m[2] && v < 100) v *= 1000;                       // "itau 40" → 40.000 (en Chile no hay gastos < $100)
+    for (let i = 0; i < tk.length; i++) {
+      if (!ES_NUM(tk[i])) continue;
+      let j = i; while (j < tk.length && ES_NUM(tk[j])) j++;       // bloque [i, j)
+      const idx = []; for (let k = i; k < j; k++) idx.push(k);
+      let partes = tk.slice(i, j).map(w => w.replace(/^\$/, '').replace(/[.,:]+$/, '')).filter(Boolean);
+      const signo = tk.slice(i, j).some(w => w[0] === '$');
+      if (/^cuotas?$/.test(tk[j] || '')) partes.pop();               // "3 cuotas" no es monto
+      const u = UNIDAD[tk[j]] ? tk[j] : null;
+      if (u) idx.push(j);
+      const pesos = /^pesos?$/.test(tk[j] || '') || /^pesos?$/.test(tk[j + (u ? 1 : 0)] || '');
+      i = j;
+      if (!partes.length) continue;
+      let v, dudoso = false;
+      const junto = partes.join(' ');
+      if (partes.length === 1 && u) v = numDig(partes[0].replace(':', '.')) * UNIDAD[u];        // "1,5 millones", "25 mil"
+      else if (/^\d{1,3}(?:[., :]\d{3})+$/.test(junto)) v = Number(junto.replace(/\D/g, ''));   // 2.840 / 2 840 / 1.250.000
+      else if (partes.length === 1 && /^\d+$/.test(partes[0])) v = Number(partes[0]);            // 2840 / 40
+      else if (partes.length > 1 && partes.every(p => /^\d{1,3}(?:[.,]\d{3})+$/.test(p) || /^\d{3,}$/.test(p))) {
+        v = Math.max(...partes.map(numDig)); dudoso = true;                                       // dos cifras completas: "pu 115 5.000"
+      }
+      else { v = Number(junto.replace(/\D/g, '')); dudoso = true; }                               // cortada: "2.8 40" → 2840
+      if (partes.length > 1 && u) { v = Number(junto.replace(/\D/g, '')) * UNIDAD[u]; dudoso = true; }
+      if (!u && v < 100) { v *= 1000; dudoso = true; }            // "itau 40" → 40.000 (en Chile no hay gastos < $100)
       v = Math.round(v);
-      const cand = { v, ini: m.index, fin: m.index + m[0].length, unidad: !!m[2] };
-      if (!mejor || (cand.unidad && !mejor.unidad) || (cand.unidad === mejor.unidad && cand.v > mejor.v)) mejor = cand;
+      if (!v) continue;
+      const nivel = (signo || pesos) ? 3 : u ? 2 : !dudoso ? 1 : 0;
+      const cand = { v, idx, dudoso, nivel };
+      if (!mejor || nivel > mejor.nivel || (nivel === mejor.nivel && v > mejor.v)) mejor = cand;
     }
     return mejor;
   }
@@ -82,7 +109,9 @@
   function parse(texto, cfg, hoy) {
     hoy = hoy || new Date();
     const original = String(texto || '').trim();
-    let t = norm(original).replace(/[^a-z0-9$.,ñ ]/g, ' ').replace(/\s+/g, ' ').trim();
+    let t = norm(original).replace(/[^a-z0-9$.,:ñ ]/g, ' ')
+      .replace(/(\d)([a-z])/g, '$1 $2').replace(/\$\s+(?=\d)/g, '$$')   // "2.840compras" / "$ 2.840"
+      .replace(/(^|\s)[.,:]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
     t = palabrasANumeros(t);
     // fecha
     const f = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
@@ -90,9 +119,10 @@
     else if (/\bayer\b/.test(t)) f.setDate(f.getDate() - 1);
     const fecha = f.getFullYear() + '-' + String(f.getMonth() + 1).padStart(2, '0') + '-' + String(f.getDate()).padStart(2, '0');
 
-    const m = leerMonto(t);
-    const sinMonto = m ? (t.slice(0, m.ini) + ' ' + t.slice(m.fin)).replace(/\s+/g, ' ').trim() : t;
-    const txt = sinMonto.replace(/[$.,]/g, ' ').replace(/\s+/g, ' ').trim();
+    const tk = t.split(' ');
+    const m = leerMonto(tk);
+    const sinMonto = m ? tk.filter((w, k) => !m.idx.includes(k)).join(' ') : t;
+    const txt = sinMonto.replace(/[$.,:]/g, ' ').replace(/\s+/g, ' ').trim();
 
     const tarjetas = (cfg && cfg.tarjetas) || [], categorias = (cfg && cfg.categorias) || [];
     const tarjeta = elegir(txt, tarjetas, it => norm(it.nombre).split(/\s+/).filter(w => w.length > 2 && !GENERICAS.has(w)));
@@ -104,7 +134,7 @@
     const palabras = txt.split(' ').filter(w => w && !RELLENO.has(w) && !deTarjeta.has(w) && !/^\d+$/.test(w));
     const desc = palabras.join(' ');
     return {
-      monto: m ? m.v : 0, fecha, tarjeta, categoria, original,
+      monto: m ? m.v : 0, dudoso: m ? m.dudoso : false, fecha, tarjeta, categoria, original,
       desc: desc ? desc.charAt(0).toUpperCase() + desc.slice(1) : '',
       palabra: palabras.find(w => w.length >= 3) || ''        // para "aprender" si corriges la categoría
     };
