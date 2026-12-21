@@ -6,11 +6,17 @@
     pdf: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
     pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
   };
+  // huella SRI: si el CDN entrega un archivo alterado, el navegador no lo ejecuta
+  const SRI = {
+    [LIBS.xlsx]: 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw',
+    [LIBS.pdf]: 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'
+  };
   const cargado = {};
   function cargarScript(url) {
     if (cargado[url]) return cargado[url];
     return cargado[url] = new Promise((ok, mal) => {
       const s = document.createElement('script'); s.src = url; s.onload = ok;
+      if (SRI[url]) { s.integrity = SRI[url]; s.crossOrigin = 'anonymous'; }
       s.onerror = () => { delete cargado[url]; mal(new Error('Sin internet para abrir este tipo de archivo')); };
       document.head.append(s);
     });
@@ -26,6 +32,7 @@
     if (y == null || y === '') { y = hoy.getFullYear(); if (new Date(y, m - 1, d) > new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + 1)) y--; }
     else { y = +y; if (y < 100) y += 2000; }
     if (y < 2000 || y > 2100) return null;
+    if (new Date(y, m - 1, d).getDate() !== d) return null;   // 29/02 en año no bisiesto, 31/04…
     return y + '-' + pad(m) + '-' + pad(d);
   }
   const RE_F1 = /(?:^|[^\d\/])(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{4}|\d{2}))?(?![\d\/])/;
@@ -45,17 +52,17 @@
     let t = String(s).replace(/\s/g, '').replace(/\$/g, '').replace(/clp/i, '');
     let neg = /^-|-$|^\(.*\)$/.test(t); t = t.replace(/[()\-]/g, '');
     if (!/^[\d.,]+$/.test(t) || !/\d/.test(t)) return null;
-    if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(t)) t = t.replace(/,\d{1,2}$/, '').replace(/\./g, '');      // 12.345 / 12.345,00
-    else if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t)) t = t.replace(/\.\d{1,2}$/, '').replace(/,/g, ''); // 12,345.00
-    else if (/^\d+,\d{1,2}$/.test(t)) t = t.replace(/,\d+$/, '');
-    else if (/^\d+\.\d{1,2}$/.test(t)) t = t.replace(/\.\d+$/, '');
+    if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');      // 12.345 / 12.345,00
+    else if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t)) t = t.replace(/,/g, ''); // 12,345.00
+    else if (/^\d+,\d{1,2}$/.test(t)) t = t.replace(',', '.');
+    else if (/^\d+\.\d{1,2}$/.test(t)) { /* ya es decimal */ }
     else if (!/^\d+$/.test(t)) return null;
     const v = Number(t); return neg ? -v : v;
   }
   const esCuota = s => /^\s*\d{1,2}\s*\/\s*\d{1,2}\s*$/.test(String(s)) || /^\s*\d{1,2}\s+de\s+\d{1,2}\s*$/i.test(String(s));
 
   // ---------- filas ----------
-  const OMITIR = /\b(pago(s)?( de)? (tarjeta|tc|total|minimo|recibido)|pago pac|pago en linea|abono|reverso|saldo|cupo|total|subtotal|facturado|monto (a|total|cancelado)|periodo|vencimiento|resumen|tasa|cae|nro|numero de tarjeta)\b/;
+  const OMITIR = /\b(pago(s)?( de)? (tarjeta|tc|total|minimo|recibido|pesos|dolares)|pago pac|pago en linea|abono|reverso|saldo|cupo|total|subtotal|facturado|monto (a|total|cancelado)|periodo|vencimiento|resumen|tasa|cae|nro|numero de tarjeta)\b/;
   const ENCABEZADO = /\b(fecha|descripcion|detalle|monto|movimiento|operacion|cargo)\b/;
 
   function leerFila(celdas, hoy) {
@@ -70,7 +77,7 @@
       else if (typeof c === 'string' && !esCuota(c)) { const b = buscarFecha(c, hoy); if (b) { fecha = b.f; iF = i; } }
     }
     if (!fecha) return null;
-    if (ENCABEZADO.test(norm(linea)) && !/\d{3}/.test(linea.replace(/\d{1,2}[\/\-.]\d{1,2}([\/\-.]\d{2,4})?/g, ''))) return null;
+    if (ENCABEZADO.test(norm(linea)) && !/\d{3}/.test(linea.replace(/(?<![\d.,])\d{1,2}[\/\-.]\d{1,2}([\/\-.]\d{2,4})?(?![\d.,])/g, ''))) return null;
     // monto: primera celda numérica después de la fecha
     let monto = null, cuota = '';
     const textos = [];
@@ -78,11 +85,13 @@
       const c = celdas[i];
       if (i === iF) { if (typeof c === 'string') { const b = buscarFecha(c, hoy); const resto = c.replace(new RegExp(b ? b.txt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '$^', 'i'), ' ').trim(); if (resto) textos.push(resto); } continue; }
       if (c instanceof Date) continue;
-      if (esCuota(c)) { cuota = String(c).replace(/\s+de\s+/i, '/').replace(/\s/g, ''); continue; }
+      if (esCuota(c)) { const q = String(c).replace(/\s+de\s+/i, '/').replace(/\s/g, ''); if (!cuota && !/\/0+$/.test(q)) cuota = q; continue; }
       const v = aNumero(c);
       if (v != null) { if (monto == null && i > iF && Math.abs(v) >= 50 && Math.abs(v) < 1e8 && !(typeof c === 'string' && /^\d{9,}$/.test(c))) monto = v; continue; }
+      if (/\*{2,}\d{3,4}\s*$/.test(String(c))) continue;   // "Titular********7971" (Banco de Chile)
       textos.push(String(c));
     }
+    if (/^0*1\/0*1$/.test(cuota)) cuota = '';   // "01/01" = compra al contado
     // una sola celda (texto pegado sin columnas o PDF): buscar dentro de la línea
     let desc = textos.sort((a, b) => b.length - a.length)[0] || '';
     if (monto == null) {
@@ -98,7 +107,7 @@
     }
     if (monto == null || !Math.abs(monto)) return null;
     desc = desc.replace(/\b\d{6,}\b/g, ' ').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim()
-      .replace(/\s+\d{1,2}-\d{1,2}\s+cuotas?$/i, '').replace(/\s+compras?$/i, '');   // "LG 8-12 CUOTA", "ENEL COMPRAS" (Itaú)
+      .replace(/\s+\d{1,2}-\d{1,2}\s+cuotas?$/i, '').replace(/\s+compras?$/i, '').replace(/COMPRAS$/, '').trim();   // "LG 8-12 CUOTA", "ENEL COMPRAS" (Itaú), "FARMACIACOMPRAS" (Banco de Chile)
     if (!desc || OMITIR.test(norm(desc))) return null;
     if (desc === desc.toUpperCase()) desc = desc.toLowerCase().replace(/(^|\s)\S/g, s => s.toUpperCase());
     return { fecha, desc: desc.slice(0, 80), monto: Math.round(Math.abs(monto)), abono: monto < 0, cuota };
@@ -138,17 +147,32 @@
     }
     return filas;
   }
+  function partirCsv(l, sep) {   // respeta comillas: "1.200,50" no se parte
+    const out = []; let c = '', q = false;
+    for (let i = 0; i < l.length; i++) {
+      const ch = l[i];
+      if (ch === '"') { if (q && l[i + 1] === '"') { c += '"'; i++; } else q = !q; }
+      else if (ch === sep && !q) { out.push(c); c = ''; } else c += ch;
+    }
+    out.push(c); return out;
+  }
   const filasTexto = txt => String(txt).split(/\r?\n/).map(l => l.includes('\t') ? l.split('\t') : (l.includes(';') ? l.split(';') : l.split(/\s{2,}/)));
 
   async function leer({ archivo, texto, pedirClave, hoy }) {
     hoy = hoy || new Date();
     let filas = [];
     if (archivo) {
+      if (archivo.size > 15e6) throw new Error('El archivo pesa más de 15 MB; una cartola no debería pesar tanto');
       const buf = new Uint8Array(await archivo.arrayBuffer());
       const nombre = norm(archivo.name);
       const esPdf = /\.pdf$/.test(nombre) || (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46);
       if (esPdf) filas = await filasPdf(buf, pedirClave || (m => prompt(m)));
       else if (/\.(txt)$/.test(nombre)) filas = filasTexto(new TextDecoder().decode(buf));
+      else if (/\.csv$/.test(nombre)) {   // CSV: acepta UTF-8 o Latin-1 (Excel en español) y separador ; o ,
+        let t = new TextDecoder('utf-8').decode(buf);
+        if (t.includes('�')) t = new TextDecoder('windows-1252').decode(buf);
+        filas = t.replace(/^﻿/, '').split(/\r?\n/).map(l => partirCsv(l, (l.match(/;/g) || []).length > (l.match(/,/g) || []).length ? ';' : (l.includes('\t') ? '\t' : ',')));
+      }
       else filas = await filasExcel(buf);
     }
     if (texto && texto.trim()) filas = filas.concat(filasTexto(texto));

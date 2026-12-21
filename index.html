@@ -245,7 +245,7 @@ nav button.on{color:var(--accent);font-weight:650}
 <script src="parser.js"></script>
 <script src="importar.js"></script>
 <script>
-const VERSION = '2.5';
+const VERSION = '2.6';
 const $ = id => document.getElementById(id);
 const clp = n => '$ ' + Math.round(n || 0).toLocaleString('es-CL');
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -569,7 +569,7 @@ function abrirImportador() {
   const caja = el('div', { className: 'imp', role: 'dialog' });
   const cerrar = el('button', { textContent: '×', ariaLabel: 'Cerrar' });
   const tj = el('select', { id: 'iTj' }); llenarSelect(tj, opcTj(), LS.get('tj.imp', '') || ((cfg.tarjetas || [])[0] || {}).nombre || '');
-  const arch = el('input', { type: 'file', id: 'iArch', accept: '.pdf,.xls,.xlsx,.csv,.txt,.html,.htm,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' });
+  const arch = el('input', { type: 'file', id: 'iArch' });   // sin filtro: Android deja gris los .xls/.csv si su tipo MIME no calza
   const txt = el('textarea', { id: 'iTxt', placeholder: 'O pega aquí los movimientos copiados desde la web o app del banco' });
   const leerB = el('button', { className: 'btn', textContent: 'Leer movimientos' });
   const res = el('div');
@@ -614,7 +614,7 @@ function abrirImportador() {
       filas.sort((a, b) => b.fecha.localeCompare(a.fecha));
       pintarFilas();
     } catch (e) {
-      toast(String(e && e.message || e).includes('Sin internet') ? e.message : 'No pude leer ese archivo. Prueba con el Excel o pegando el texto.');
+      toast(/Sin internet|15 MB/.test(String(e && e.message || e)) ? e.message : 'No pude leer ese archivo. Prueba con el Excel o pegando el texto.');
     } finally { leerB.disabled = false; leerB.textContent = 'Leer movimientos'; }
   };
 
