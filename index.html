@@ -245,7 +245,7 @@ nav button.on{color:var(--accent);font-weight:650}
 <script src="parser.js"></script>
 <script src="importar.js"></script>
 <script>
-const VERSION = '2.6';
+const VERSION = '2.7';
 const $ = id => document.getElementById(id);
 const clp = n => '$ ' + Math.round(n || 0).toLocaleString('es-CL');
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -586,32 +586,41 @@ function abrirImportador() {
     res, el('div', { className: 'pieimp' }, agregarB));
   document.body.append(caja);
   cerrar.onclick = () => caja.remove();
-  let filas = [], perSug = mes;
+  let filas = [], perSug = mes, anotados = [];
+  const cruzar = () => {
+    const antes = filas.map(f => !!f.dup);
+    Cartola.cruzar(filas, anotados, tj.value, perSug);
+    filas.forEach((f, i) => { if (f.ok == null || antes[i] !== !!f.dup) f.ok = !f.dup && !f.abono; });   // respeta lo que marcaste a mano
+  };
   const per = el('select', { id: 'iPer' });
+  per.onchange = () => { perSug = per.value; cruzar(); pintarFilas(); };
+  tj.onchange = () => { if (filas.length) { cruzar(); pintarFilas(); } };
 
   leerB.onclick = async () => {
     if (!arch.files[0] && !txt.value.trim()) return toast('Elige un archivo o pega el texto');
     leerB.disabled = true; leerB.textContent = 'Leyendo…';
     try {
       filas = await Cartola.leer({ archivo: arch.files[0], texto: txt.value });
-      // duplicados: compara con lo que ya está en la planilla (misma fecha y monto)
       // mes de facturación sugerido: el de la compra más reciente (sin contar cuotas antiguas)
       const base = filas.filter(f => !f.cuota).length ? filas.filter(f => !f.cuota) : filas;
       perSug = base.map(f => f.fecha.slice(0, 7)).sort().pop() || mes;
       const hoyM = mesDe(new Date());
-      const meses = [...new Set(filas.map(f => f.fecha.slice(0, 7)).concat([perSug, hoyM, mesMas(hoyM, 1)]))], existentes = new Set();
+      const meses = [...new Set(filas.map(f => f.fecha.slice(0, 7)).concat([perSug, hoyM, mesMas(hoyM, 1)]))], porId = new Map();   // por id: un gasto puede venir en dos meses
       for (const m of meses) {
         let g = m === mes ? gastosVisibles() : null;
         if (!g) { try { g = (await apiGet(m)).gastos; } catch (e) { g = (LS.get('cache.' + m, null) || { gastos: [] }).gastos; } }
-        g.forEach(x => existentes.add(x.fecha + '|' + x.monto));
+        g.forEach(x => porId.set(x.id, x));
       }
-      pend.forEach(o => o.gasto && existentes.add(o.gasto.fecha + '|' + o.gasto.monto));
+      pend.forEach(o => {   // lo que aún no se sube
+        if (o.accion === 'borrar') porId.delete(o.id);
+        else if (o.gasto) porId.set(o.gasto.id, o.gasto);
+      });
+      anotados = [...porId.values()];
       filas.forEach(f => {
         f.categoria = GastoParser.parse(f.desc, cfg).categoria;
-        f.dup = existentes.has(f.fecha + '|' + f.monto);
-        f.ok = !f.dup && !f.abono;
       });
       filas.sort((a, b) => b.fecha.localeCompare(a.fecha));
+      cruzar();
       pintarFilas();
     } catch (e) {
       toast(/Sin internet|15 MB/.test(String(e && e.message || e)) ? e.message : 'No pude leer ese archivo. Prueba con el Excel o pegando el texto.');
@@ -628,12 +637,12 @@ function abrirImportador() {
     if (!filas.length) { res.append(el('div', { className: 'card vacio', textContent: 'No encontré movimientos con fecha y monto. Prueba con otro formato (Excel suele funcionar mejor) o pega el texto.' })); resumen(); return; }
     const dups = filas.filter(f => f.dup).length;
     const hoyM = mesDe(new Date()), ms = [-2, -1, 0, 1].map(n => mesMas(hoyM, n));
-    if (!ms.includes(perSug)) ms.push(perSug);
+    if (perSug && !ms.includes(perSug)) ms.push(perSug);
     llenarSelect(per, [['', 'El mes de cada compra']].concat(ms.sort().map(m => [m, nombreMes(m)])), perSug);
     res.append(el('div', { className: 'card' }, el('div', { className: 'campo' },
       el('label', { textContent: '¿En qué mes se suman? (mes de facturación)', htmlFor: 'iPer' }), per),
       el('p', { className: 'nota', textContent: 'Todo lo marcado se suma a ese mes, aunque la compra haya sido antes (incluye las cuotas). Cada gasto guarda su fecha real.' })));
-    res.append(el('h2', { textContent: filas.length + ' movimientos encontrados' + (dups ? ' · ' + dups + ' ya estaban' : '') }));
+    res.append(el('h2', { textContent: filas.length + ' movimientos encontrados' + (dups ? ' · ' + dups + (dups === 1 ? ' posible duplicado' : ' posibles duplicados') : '') }));
     const card = el('div', { className: 'card', style: 'padding:4px 12px' });
     filas.forEach(f => {
       const chk = el('input', { type: 'checkbox', checked: f.ok, ariaLabel: 'Incluir ' + f.desc });
@@ -641,15 +650,15 @@ function abrirImportador() {
       const fila = el('div', { className: 'ir' + (f.ok ? '' : ' off') }, chk,
         el('div', { className: 'd', textContent: f.desc }), el('div', { className: 'm', textContent: clp(f.monto) }),
         el('div', { className: 'info' }, el('span', { textContent: f.fecha.slice(8) + '/' + f.fecha.slice(5, 7) }), sel,
-          f.dup ? el('span', { className: 'tag', textContent: 'ya está' }) : null,
           f.abono ? el('span', { className: 'tag', textContent: 'abono' }) : null,
-          f.cuota ? el('span', { textContent: 'cuota ' + f.cuota }) : null));
+          f.cuota ? el('span', { textContent: 'cuota ' + f.cuota }) : null),
+        f.dup ? el('div', { style: 'grid-column:2/4' }, el('span', { className: 'tag', textContent: 'Ya anotado: ' + [f.dup.desc || f.dup.categoria, f.dup.tarjeta, f.dup.quien].filter(Boolean).join(' · ') })) : null);
       chk.onchange = () => { f.ok = chk.checked; fila.classList.toggle('off', !f.ok); resumen(); };
       sel.onchange = () => { f.categoria = sel.value; };
       card.append(fila);
     });
     res.append(card,
-      el('p', { className: 'nota', textContent: 'Los marcados “ya está” (misma fecha y monto) y los abonos/pagos vienen desmarcados. Puedes cambiar la categoría antes de agregar.' }));
+      el('p', { className: 'nota', textContent: '“Ya anotado” = mismo día y mismo monto que un gasto que ya tienes: viene desmarcado para no sumarlo dos veces. Si es otra compra, márcala. Los abonos/pagos también vienen desmarcados. Puedes cambiar la categoría antes de agregar.' }));
     resumen();
   }
 

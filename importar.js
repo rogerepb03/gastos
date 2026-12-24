@@ -2,13 +2,13 @@
    Convierte cada fila en {fecha, desc, monto, cuota, abono}. No sube nada: solo lee el archivo en el teléfono. */
 (function (global) {
   const LIBS = {
-    xlsx: 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+    xlsx: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
     pdf: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
     pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
   };
   // huella SRI: si el CDN entrega un archivo alterado, el navegador no lo ejecuta
   const SRI = {
-    [LIBS.xlsx]: 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw',
+    [LIBS.xlsx]: 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT',
     [LIBS.pdf]: 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'
   };
   const cargado = {};
@@ -124,7 +124,7 @@
   async function filasPdf(buf, pedirClave) {
     await cargarScript(LIBS.pdf);
     pdfjsLib.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
-    const tarea = pdfjsLib.getDocument({ data: buf });
+    const tarea = pdfjsLib.getDocument({ data: buf, isEvalSupported: false });   // evita que un PDF malicioso ejecute código (CVE-2024-4367)
     tarea.onPassword = (dar, motivo) => {
       const c = pedirClave(motivo === 2 ? 'Clave incorrecta. Prueba otra vez:' : 'La cartola tiene clave (suele ser tu RUT sin dígito verificador):');
       if (c == null) tarea.destroy(); else dar(c);
@@ -181,5 +181,24 @@
     return out;
   }
 
-  global.Cartola = { leer, leerFila, aNumero, buscarFecha };
+  // ---------- cruce con lo ya anotado ----------
+  // Mismo día + mismo monto = posible duplicado. Cada gasto anotado tapa UN solo movimiento:
+  // si hiciste dos compras iguales y anotaste una, la otra se agrega igual.
+  // Una cuota (2/12 en adelante) repite fecha y monto todos los meses: solo es la misma si cuenta en el mismo mes.
+  function cruzar(filas, existentes, tarjeta, periodo) {
+    const libres = existentes.slice();
+    filas.forEach(f => {
+      f.dup = null;
+      if (f.abono) return;
+      const nCuota = parseInt(f.cuota, 10) || 0;
+      const sirve = x => x.fecha === f.fecha && x.monto === f.monto &&
+        (nCuota < 2 || (x.mes || x.fecha.slice(0, 7)) === (periodo || f.fecha.slice(0, 7)));
+      let i = libres.findIndex(x => sirve(x) && x.tarjeta === tarjeta);
+      if (i < 0) i = libres.findIndex(sirve);
+      if (i >= 0) f.dup = libres.splice(i, 1)[0];
+    });
+    return filas;
+  }
+
+  global.Cartola = { leer, cruzar, leerFila, aNumero, buscarFecha };
 })(typeof window !== 'undefined' ? window : globalThis);
